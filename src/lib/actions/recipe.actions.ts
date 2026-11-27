@@ -182,6 +182,7 @@ export async function deleteRecipe(formData: FormData) {
   await deleteUserRecipe(id)
 
   revalidatePath('/recipes')
+  redirect('/recipes')
 }
 
 export async function updateRecipe(id: string, formData: FormData) {
