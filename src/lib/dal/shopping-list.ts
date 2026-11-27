@@ -321,6 +321,31 @@ async function mergeShoppingListIngredients(
   }
 }
 
+async function replaceMealPlanIngredients(
+  tx: Prisma.TransactionClient,
+  shoppingListId: string,
+  generationId: string,
+  ingredients: ShoppingIngredientInput[],
+) {
+  await tx.shoppingListItem.deleteMany({
+    where: {
+      generationId,
+    },
+  })
+
+  for (const ingredient of ingredients) {
+    await tx.shoppingListItem.create({
+      data: {
+        name: ingredient.name.trim(),
+        quantity: ingredient.quantity,
+        unit: ingredient.unit,
+        shoppingListId,
+        generationId,
+      },
+    })
+  }
+}
+
 export async function addRecipeIngredientsToShoppingList({
   recipeId,
   shoppingListId,
@@ -378,65 +403,60 @@ type AddMealPlanIngredientsInput = {
 export async function addMealPlanIngredientsToShoppingList({
   mealPlanId,
   shoppingListId,
-}: AddMealPlanIngredientsInput) {
+}: {
+  mealPlanId: string
+  shoppingListId: string
+}) {
   const { userId } = await verifySession()
 
-  const [shoppingList, mealPlan] = await Promise.all([
-    prisma.shoppingList.findFirst({
-      where: {
-        id: shoppingListId,
-        userId,
-      },
-      select: {
-        id: true,
-      },
-    }),
-    prisma.mealPlan.findFirst({
-      where: {
-        id: mealPlanId,
-        userId,
-      },
-      select: {
-        id: true,
-        meals: {
-          include: {
-            recipe: {
-              include: {
-                ingredients: {
-                  include: {
-                    ingredient: {
-                      select: {
-                        name: true,
-                      },
-                    },
-                  },
+  const shoppingList = await prisma.shoppingList.findFirst({
+    where: {
+      id: shoppingListId,
+      userId,
+    },
+  })
+
+  if (!shoppingList) {
+    throw new Error('Shopping list not found')
+  }
+
+  const mealPlan = await prisma.mealPlan.findFirst({
+    where: {
+      id: mealPlanId,
+      userId,
+    },
+    include: {
+      meals: {
+        include: {
+          recipe: {
+            include: {
+              ingredients: {
+                include: {
+                  ingredient: true,
                 },
               },
             },
           },
         },
       },
-    }),
-  ])
-
-  if (!shoppingList) {
-    throw new Error('Shopping list not found')
-  }
+    },
+  })
 
   if (!mealPlan) {
     throw new Error('Meal plan not found')
   }
 
-  const ingredients = mealPlan.meals.flatMap((meal) =>
-    meal.recipe.ingredients.map((item) => ({
-      name: item.ingredient.name,
-      quantity: item.quantity,
-      unit: item.unit,
-    })),
+  const ingredients: ShoppingIngredientInput[] = mealPlan.meals.flatMap(
+    (meal) =>
+      meal.recipe.ingredients.map((item) => ({
+        name: item.ingredient.name,
+        quantity: item.quantity,
+        unit: item.unit,
+      })),
   )
 
   if (ingredients.length === 0) {
-    throw new Error('Meal plan has no ingredients')
+    throw new Error('No ingredients found in this meal plan')
   }
 
   return prisma.$transaction(async (tx) => {
@@ -447,19 +467,28 @@ export async function addMealPlanIngredientsToShoppingList({
           shoppingListId,
         },
       },
-    })
-
-    if (existingGeneration) {
-      throw new Error('Shopping list has already been generated for this week')
-    }
-
-    await tx.shoppingListGeneration.create({
-      data: {
-        mealPlanId,
-        shoppingListId,
+      select: {
+        id: true,
       },
     })
 
-    await mergeShoppingListIngredients(tx, shoppingList.id, ingredients)
+    const generation = existingGeneration
+      ? existingGeneration
+      : await tx.shoppingListGeneration.create({
+          data: {
+            mealPlanId,
+            shoppingListId,
+          },
+          select: {
+            id: true,
+          },
+        })
+
+    await replaceMealPlanIngredients(
+      tx,
+      shoppingList.id,
+      generation.id,
+      ingredients,
+    )
   })
 }

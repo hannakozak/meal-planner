@@ -61,25 +61,25 @@ model User {
 }
 
 model Account {
-  userId             String  @db.Uuid
-  
-  type               String
-  provider           String
-  providerAccountId  String
-  refresh_token      String?
-  access_token       String?
-  expires_at         Int?
-  token_type         String?
-  scope              String?
-  id_token           String?
-  session_state      String?
+  userId String @db.Uuid
+
+  type              String
+  provider          String
+  providerAccountId String
+  refresh_token     String?
+  access_token      String?
+  expires_at        Int?
+  token_type        String?
+  scope             String?
+  id_token          String?
+  session_state     String?
 
   createdAt DateTime @default(now()) @db.Timestamp(6)
   updatedAt DateTime @updatedAt @db.Timestamp(6)
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
- @@id([provider, providerAccountId])
+  @@id([provider, providerAccountId])
 }
 
 model Session {
@@ -178,7 +178,7 @@ model RecipeIngredient {
   id       String  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   quantity Float?
   note     String?
-  unit String?
+  unit     String?
 
   recipe   Recipe @relation(fields: [recipeId], references: [id])
   recipeId String @db.Uuid
@@ -246,15 +246,15 @@ model MealPlan {
   weekStart DateTime @db.Date
   weekEnd   DateTime @db.Date
 
-  meals        MealPlanRecipe[]
+  meals                   MealPlanRecipe[]
   shoppingListGenerations ShoppingListGeneration[]
-  translations MealPlanTranslation[]
+  translations            MealPlanTranslation[]
 
   createdAt DateTime @default(now()) @db.Timestamp(6)
   updatedAt DateTime @updatedAt @db.Timestamp(6)
 
-  @@index([userId])
   @@unique([userId, weekStart, weekEnd])
+  @@index([userId])
 }
 
 model MealPlanTranslation {
@@ -295,7 +295,7 @@ model ShoppingList {
 
   title        String
   items        ShoppingListItem[]
-  generations ShoppingListGeneration[]
+  generations  ShoppingListGeneration[]
   recipe       Recipe?                   @relation(fields: [recipeId], references: [id])
   recipeId     String?                   @db.Uuid
   translations ShoppingListTranslation[]
@@ -318,23 +318,21 @@ model ShoppingListTranslation {
 }
 
 model ShoppingListItem {
-  id          String  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  name        String
-  quantity    Float?
-  unit        String?
-  isPurchased Boolean @default(false)
-  section     String?
-
-  shoppingList   ShoppingList @relation(fields: [shoppingListId], references: [id])
-  shoppingListId String       @db.Uuid
-
-  ingredientId String? @db.Uuid
-  ingredient Ingredient? @relation(fields: [ingredientId], references: [id])
-
-  translations ShoppingListItemTranslation[]
-
-  createdAt DateTime @default(now()) @db.Timestamp(6)
-  updatedAt DateTime @updatedAt @db.Timestamp(6)
+  id             String                        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  name           String
+  quantity       Float?
+  unit           String?
+  isPurchased    Boolean                       @default(false)
+  section        String?
+  shoppingList   ShoppingList                  @relation(fields: [shoppingListId], references: [id])
+  shoppingListId String                        @db.Uuid
+  ingredientId   String?                       @db.Uuid
+  ingredient     Ingredient?                   @relation(fields: [ingredientId], references: [id])
+  generationId   String?                       @db.Uuid
+  generation     ShoppingListGeneration?       @relation(fields: [generationId], references: [id], onDelete: Cascade)
+  translations   ShoppingListItemTranslation[]
+  createdAt      DateTime                      @default(now()) @db.Timestamp(6)
+  updatedAt      DateTime                      @updatedAt @db.Timestamp(6)
 }
 
 model ShoppingListItemTranslation {
@@ -348,17 +346,16 @@ model ShoppingListItemTranslation {
   @@unique([shoppingListItemId, locale])
 }
 
-
 model ShoppingListGeneration {
   id String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
 
-  mealPlanId String @db.Uuid
+  mealPlanId     String @db.Uuid
   shoppingListId String @db.Uuid
 
-  mealPlan MealPlan @relation(fields: [mealPlanId], references: [id], onDelete: Cascade)
-  shoppingList ShoppingList @relation(fields: [shoppingListId], references: [id], onDelete: Cascade)
-
-  generatedAt DateTime @default(now()) @db.Timestamp(6)
+  mealPlan     MealPlan           @relation(fields: [mealPlanId], references: [id], onDelete: Cascade)
+  shoppingList ShoppingList       @relation(fields: [shoppingListId], references: [id], onDelete: Cascade)
+  items        ShoppingListItem[]
+  generatedAt  DateTime           @default(now()) @db.Timestamp(6)
 
   @@unique([mealPlanId, shoppingListId])
   @@index([shoppingListId])
