@@ -1,20 +1,28 @@
 import { z } from 'zod'
 
-//schema for signing users in
 export const signInSchema = z.object({
-  email: z.string().email('Invalid email address'),
-  password: z.string().min(6, 'Password must be at least 6 characters long'),
+  email: z
+    .string()
+    .trim()
+    .email('Invalid email address')
+    .transform((value) => value.toLowerCase()),
+  password: z.string().min(8, 'Password must be at least 8 characters long'),
 })
 
-//schema for signing users up
 export const signUpSchema = z
   .object({
-    name: z.string().min(3, 'Name must be at least 3 characters long'),
-    email: z.string().email('Invalid email address'),
-    password: z.string().min(6, 'Password must be at least 6 characters long'),
-    confirmPassword: z
+    name: z
       .string()
-      .min(6, 'Confirm Password must be at least 6 characters long'),
+      .trim()
+      .min(3, 'Name must be at least 3 characters long')
+      .max(80, 'Name must be no longer than 80 characters'),
+    email: z
+      .string()
+      .trim()
+      .email('Invalid email address')
+      .transform((value) => value.toLowerCase()),
+    password: z.string().min(8, 'Password must be at least 8 characters long'),
+    confirmPassword: z.string(),
   })
   .refine((data) => data.password === data.confirmPassword, {
     message: 'Passwords do not match',

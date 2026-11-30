@@ -1,7 +1,7 @@
 'use server'
 import { signInSchema, signUpSchema } from '@/lib/validators'
 import { signIn, signOut } from '../../auth'
-import { hashSync } from 'bcrypt-ts-edge'
+import { hash } from 'bcrypt-ts-edge'
 import { isRedirectError } from 'next/dist/client/components/redirect-error'
 import { formatError } from '@/lib/utils'
 import { createUser } from '@/lib/dal/auth'
@@ -41,12 +41,12 @@ export async function signUpUser(
     })
 
     const plainPassword = user.password
-    user.password = hashSync(user.password, 10)
+    const hashedPassword = await hash(user.password, 10)
 
     await createUser({
       name: user.name,
       email: user.email,
-      password: user.password,
+      password: hashedPassword,
     })
 
     await signIn('credentials', {
