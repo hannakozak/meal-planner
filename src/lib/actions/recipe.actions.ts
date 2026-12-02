@@ -2,17 +2,38 @@
 
 import { redirect } from 'next/navigation'
 import { revalidatePath } from 'next/cache'
+import { z } from 'zod'
+
 import {
   createUserRecipe,
   deleteUserRecipe,
   updateUserRecipe,
 } from '@/lib/dal/recipes'
 
+import { recipeSchema } from '@/lib/validators/recipe.validator'
 import { GoogleGenerativeAI } from '@google/generative-ai'
+
+type CreateRecipeState = {
+  success: boolean
+  message: string
+  fieldErrors?: Record<string, string[]>
+}
 
 const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY!)
 
+const updateRecipeSchema = recipeSchema.pick({
+  title: true,
+  description: true,
+  cookingTime: true,
+  servings: true,
+  instructions: true,
+})
+
 export async function generateRecipe(ingredients: string) {
+  if (!ingredients.trim() || ingredients.length > 2000) {
+    throw new Error('Please provide valid ingredients')
+  }
+
   const model = genAI.getGenerativeModel({ model: 'gemini-2.5-flash' })
 
   const prompt = `
@@ -53,7 +74,7 @@ Use this exact structure:
       "name": "ingredient name",
       "quantity": 200,
       "unit": "g",
-      "note": "optional note or null"
+      "note": null
     }
   ],
   "instructions": [
@@ -73,34 +94,34 @@ Use this exact structure:
       const clean = text.replace(/```json|```/g, '').trim()
       const recipeData = JSON.parse(clean)
 
-      const recipe = await createUserRecipe({
-        title: recipeData.title,
+      const validatedRecipe = recipeSchema.parse({
+        ...recipeData,
         description: recipeData.description ?? null,
-        imageUrl: null,
         cookingTime: recipeData.cookingTime ?? null,
         servings: recipeData.servings ?? null,
-        instructions: recipeData.instructions,
-        ingredients: recipeData.ingredients.map(
-          (item: {
-            name: string
-            quantity: number | null
-            unit: string | null
-            note: string | null
-          }) => ({
-            name: item.name,
-            quantity: item.quantity,
-            unit: item.unit,
-            note: item.note,
-          }),
-        ),
+        ingredients: Array.isArray(recipeData.ingredients)
+          ? recipeData.ingredients.map((item: Record<string, unknown>) => ({
+              ...item,
+              quantity: item.quantity ?? null,
+              unit: item.unit ?? null,
+              note: item.note ?? null,
+            }))
+          : recipeData.ingredients,
+      })
+
+      const recipe = await createUserRecipe({
+        ...validatedRecipe,
+        imageUrl: null,
       })
 
       revalidatePath('/recipes')
 
       return recipe
-    } catch (error: any) {
+    } catch (error: unknown) {
       const isLastAttempt = attempt === maxRetries
-      const is503 = error?.message?.includes('503')
+      const message = error instanceof Error ? error.message : String(error)
+
+      const is503 = message.includes('503')
 
       if (is503 && !isLastAttempt) {
         await new Promise((res) => setTimeout(res, attempt * 1000))
@@ -113,63 +134,92 @@ Use this exact structure:
         )
       }
 
+      if (error instanceof z.ZodError) {
+        throw new Error('AI generated an invalid recipe. Please try again.')
+      }
+
+      if (error instanceof SyntaxError) {
+        throw new Error(
+          'Could not read the generated recipe. Please try again.',
+        )
+      }
+
       throw error
     }
   }
 }
 
-export async function createRecipe(formData: FormData) {
-  const title = String(formData.get('title') ?? '').trim()
+export async function createRecipeAction(
+  _prevState: CreateRecipeState,
+  formData: FormData,
+): Promise<CreateRecipeState> {
+  try {
+    const title = String(formData.get('title') ?? '').trim()
+    const description = String(formData.get('description') ?? '').trim()
+    const imageUrl = String(formData.get('imageUrl') ?? '').trim()
 
-  if (!title) {
-    throw new Error('Recipe title is required')
-  }
+    const cookingTimeValue = String(formData.get('cookingTime') ?? '').trim()
+    const servingsValue = String(formData.get('servings') ?? '').trim()
 
-  const description = String(formData.get('description') ?? '').trim()
-  const imageUrl = String(formData.get('imageUrl') ?? '').trim()
-  const cookingTimeValue = String(formData.get('cookingTime') ?? '')
-  const servingsValue = String(formData.get('servings') ?? '')
+    const ingredientNames = formData.getAll('ingredientName')
+    const ingredientQuantities = formData.getAll('ingredientQuantity')
+    const ingredientUnits = formData.getAll('ingredientUnit')
+    const ingredientNotes = formData.getAll('ingredientNote')
 
-  const ingredientNames = formData.getAll('ingredientName')
-  const ingredientQuantities = formData.getAll('ingredientQuantity')
-  const ingredientUnits = formData.getAll('ingredientUnit')
-  const ingredientNotes = formData.getAll('ingredientNote')
+    const instructions = formData
+      .getAll('instruction')
+      .map((step) => String(step).trim())
+      .filter(Boolean)
 
-  const instructions = formData
-    .getAll('instruction')
-    .map((step) => String(step).trim())
-    .filter(Boolean)
+    const ingredients = ingredientNames
+      .map((value, index) => {
+        const name = String(value).trim().toLowerCase()
+        const quantityValue = String(ingredientQuantities[index] ?? '').trim()
 
-  const ingredients = ingredientNames
-    .map((value, index) => {
-      const name = String(value).trim().toLowerCase()
-      const quantityValue = String(ingredientQuantities[index] ?? '').trim()
+        return {
+          name,
+          quantity: quantityValue ? Number(quantityValue) : null,
+          unit: String(ingredientUnits[index] ?? '').trim() || null,
+          note: String(ingredientNotes[index] ?? '').trim() || null,
+        }
+      })
+      .filter((ingredient) => ingredient.name.length > 0)
 
-      return {
-        name,
-        quantity: quantityValue ? Number(quantityValue) : null,
-        unit: String(ingredientUnits[index] ?? '').trim() || null,
-        note: String(ingredientNotes[index] ?? '').trim() || null,
-      }
+    const uniqueIngredients = Array.from(
+      new Map(ingredients.map((item) => [item.name, item])).values(),
+    )
+
+    const validatedRecipe = recipeSchema.parse({
+      title,
+      description: description || null,
+      cookingTime: cookingTimeValue ? Number(cookingTimeValue) : null,
+      servings: servingsValue ? Number(servingsValue) : null,
+      instructions,
+      ingredients: uniqueIngredients,
     })
-    .filter((ingredient) => ingredient.name.length > 0)
 
-  const uniqueIngredients = Array.from(
-    new Map(ingredients.map((item) => [item.name, item])).values(),
-  )
+    const validatedImageUrl = imageUrl
+      ? z.string().url('Invalid image URL').parse(imageUrl)
+      : null
 
-  await createUserRecipe({
-    title,
-    description: description || null,
-    imageUrl: imageUrl || null,
-    cookingTime: cookingTimeValue ? Number(cookingTimeValue) : null,
-    servings: servingsValue ? Number(servingsValue) : null,
-    instructions,
-    ingredients: uniqueIngredients,
-  })
+    await createUserRecipe({
+      ...validatedRecipe,
+      imageUrl: validatedImageUrl,
+    })
 
-  revalidatePath('/recipes')
-  redirect('/recipes')
+    revalidatePath('/recipes')
+    redirect('/recipes')
+  } catch (error) {
+    if (error instanceof z.ZodError) {
+      return {
+        success: false,
+        message: 'Please correct the errors in the form.',
+        fieldErrors: error.flatten().fieldErrors as Record<string, string[]>,
+      }
+    }
+
+    throw error
+  }
 }
 
 export async function deleteRecipe(formData: FormData) {
@@ -186,26 +236,24 @@ export async function deleteRecipe(formData: FormData) {
 }
 
 export async function updateRecipe(id: string, formData: FormData) {
-  if (!id.trim()) {
+  const recipeId = id.trim()
+
+  if (!recipeId) {
     throw new Error('Recipe ID is required')
   }
 
   const title = String(formData.get('title') ?? '').trim()
-
-  if (!title) {
-    throw new Error('Recipe title is required')
-  }
-
   const description = String(formData.get('description') ?? '').trim()
-  const cookingTimeValue = String(formData.get('cookingTime') ?? '')
-  const servingsValue = String(formData.get('servings') ?? '')
+
+  const cookingTimeValue = String(formData.get('cookingTime') ?? '').trim()
+  const servingsValue = String(formData.get('servings') ?? '').trim()
 
   const instructions = String(formData.get('instructions') ?? '')
     .split('\n')
     .map((step) => step.trim())
     .filter(Boolean)
 
-  await updateUserRecipe(id, {
+  const validatedRecipe = updateRecipeSchema.parse({
     title,
     description: description || null,
     cookingTime: cookingTimeValue ? Number(cookingTimeValue) : null,
@@ -213,8 +261,10 @@ export async function updateRecipe(id: string, formData: FormData) {
     instructions,
   })
 
-  revalidatePath('/recipes')
-  revalidatePath(`/recipes/${id}`)
+  await updateUserRecipe(recipeId, validatedRecipe)
 
-  redirect(`/recipes/${id}`)
+  revalidatePath('/recipes')
+  revalidatePath(`/recipes/${recipeId}`)
+
+  redirect(`/recipes/${recipeId}`)
 }
